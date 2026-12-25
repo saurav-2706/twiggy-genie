@@ -16,7 +16,7 @@ import {
   Wallet,
   RotateCcw,
 } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import { createClient, getFreshAccessToken } from '@/lib/supabase/client';
 import type { CartSummary, UserProfile } from '@/lib/types';
 import { CartAndOrdersPanel, type OrderWithProgress } from './CartAndOrdersPanel';
 import { ProfileModal } from './ProfileModal';
@@ -136,14 +136,15 @@ export function GenieWorkspace({
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const fetchProfileAndCart = useCallback(async () => {
+    const token = await getFreshAccessToken(accessToken);
     const [profileRes, cartRes] = await Promise.all([
       fetch('/api/v1/profile', {
         cache: 'no-store',
-        headers: { Authorization: `Bearer ${accessToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       }),
       fetch('/api/v1/cart', {
         cache: 'no-store',
-        headers: { Authorization: `Bearer ${accessToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       }),
     ]);
     if (profileRes.ok) {
@@ -157,9 +158,10 @@ export function GenieWorkspace({
   }, [accessToken]);
 
   const fetchCartOnly = useCallback(async () => {
+    const token = await getFreshAccessToken(accessToken);
     const res = await fetch('/api/v1/cart', {
       cache: 'no-store',
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: { Authorization: `Bearer ${token}` },
     });
     if (res.ok) {
       const json = await res.json();
@@ -168,9 +170,10 @@ export function GenieWorkspace({
   }, [accessToken]);
 
   const fetchOrders = useCallback(async () => {
+    const token = await getFreshAccessToken(accessToken);
     const res = await fetch('/api/v1/orders', {
       cache: 'no-store',
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: { Authorization: `Bearer ${token}` },
     });
     if (res.ok) {
       const json = await res.json();
@@ -228,11 +231,12 @@ export function GenieWorkspace({
     setStreaming(true);
 
     try {
+      const freshToken = await getFreshAccessToken(accessToken);
       const res = await fetch('/api/genie/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${freshToken}`,
         },
         body: JSON.stringify({ messages: historyForApi }),
       });

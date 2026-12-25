@@ -15,6 +15,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import type { CartSummary, OrderRecord } from '@/lib/types';
+import { getFreshAccessToken } from '@/lib/supabase/client';
 
 export interface OrderWithProgress extends OrderRecord {
   progress_percent?: number;
@@ -54,17 +55,18 @@ export function CartAndOrdersPanel({
     setBusyId(dishId);
     setActionError(null);
     try {
+      const token = await getFreshAccessToken(accessToken);
       if (newQty <= 0) {
         await fetch(`/api/v1/cart?dish_id=${encodeURIComponent(dishId)}`, {
           method: 'DELETE',
-          headers: { Authorization: `Bearer ${accessToken}` },
+          headers: { Authorization: `Bearer ${token}` },
         });
       } else {
         const res = await fetch('/api/v1/cart', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${accessToken}`,
+            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({ dish_id: dishId, quantity: newQty, mode: 'set' }),
         });
@@ -83,9 +85,10 @@ export function CartAndOrdersPanel({
     setBusyId('clear');
     setActionError(null);
     try {
+      const token = await getFreshAccessToken(accessToken);
       await fetch('/api/v1/cart', {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${accessToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
       await onRefreshCart();
     } finally {
@@ -97,9 +100,10 @@ export function CartAndOrdersPanel({
     setBusyId(orderId);
     setActionError(null);
     try {
+      const token = await getFreshAccessToken(accessToken);
       const res = await fetch(`/api/v1/orders/${encodeURIComponent(orderId)}/cancel`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${accessToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {

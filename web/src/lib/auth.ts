@@ -21,23 +21,30 @@ export async function getApiAuth(request: NextRequest): Promise<AuthContext | nu
 
   if (match && match[1]) {
     const token = match[1].trim();
-    const supabase = createTokenServerClient(token);
-    const { data, error } = await supabase.auth.getUser(token);
-    if (error || !data.user) {
-      return null;
+    if (token && token !== 'undefined' && token !== 'null') {
+      const supabase = createTokenServerClient(token);
+      const { data, error } = await supabase.auth.getUser(token);
+      if (!error && data.user) {
+        return { user: data.user, accessToken: token, supabase };
+      }
     }
-    return { user: data.user, accessToken: token, supabase };
   }
 
+  // Fallback to Supabase SSR cookie session (for browser requests if Bearer was omitted or stale)
   const supabase = await createCookieServerClient();
   const { data: userData, error: userError } = await supabase.auth.getUser();
   if (userError || !userData.user) {
     return null;
   }
   const { data: sessionData } = await supabase.auth.getSession();
+  let token = sessionData.session?.access_token ?? '';
+  if (!token) {
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    token = refreshed.session?.access_token ?? '';
+  }
   return {
     user: userData.user,
-    accessToken: sessionData.session?.access_token ?? '',
+    accessToken: token,
     supabase,
   };
 }

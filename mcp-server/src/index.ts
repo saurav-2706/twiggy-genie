@@ -5,15 +5,34 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 
+function resolveCommerceApiUrl(): string {
+  const raw = (process.env.COMMERCE_API_URL || 'http://localhost:3000/api/v1')
+    .trim()
+    .replace(/^['"]|['"]$/g, '');
+  const parsed = new URL(raw);
+  // Upgrade http://*.vercel.app to https:// so redirects never strip Authorization headers
+  if (parsed.protocol === 'http:' && parsed.hostname.endsWith('.vercel.app')) {
+    parsed.protocol = 'https:';
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  if (cleanPath === '') {
+    parsed.pathname = '/api/v1';
+  } else if (cleanPath === '/api') {
+    parsed.pathname = '/api/v1';
+  } else {
+    parsed.pathname = cleanPath;
+  }
+  return parsed.toString().replace(/\/+$/, '');
+}
+
 const PORT = Number(process.env.PORT || process.env.MCP_PORT || 4000);
-const COMMERCE_API_URL = (
-  process.env.COMMERCE_API_URL || 'http://localhost:3000/api/v1'
-).replace(/\/$/, '');
+const COMMERCE_API_URL = resolveCommerceApiUrl();
 
 interface ApiResult {
   ok: boolean;
   status: number;
   data: unknown;
+  rawText: string;
 }
 
 async function callCommerceApi(
@@ -30,17 +49,36 @@ async function callCommerceApi(
     }
   }
 
-  const res = await fetch(url.toString(), {
-    method: options.method || 'GET',
-    headers: {
-      Authorization: `Bearer ${bearerToken}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  const method = options.method || 'GET';
+  const bodyStr = options.body !== undefined ? JSON.stringify(options.body) : undefined;
+  let currentUrl = url.toString();
+  let res: globalThis.Response | null = null;
 
-  const text = await res.text();
+  // Manually follow redirects so Node fetch never drops the Authorization header
+  for (let hop = 0; hop < 4; hop++) {
+    res = await fetch(currentUrl, {
+      method,
+      redirect: 'manual',
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: bodyStr,
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (loc) {
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+    }
+    break;
+  }
+
+  const finalRes = res!;
+  const text = await finalRes.text();
   let data: unknown = text;
   try {
     data = text ? JSON.parse(text) : {};
@@ -48,7 +86,7 @@ async function callCommerceApi(
     data = { raw: text };
   }
 
-  return { ok: res.ok, status: res.status, data };
+  return { ok: finalRes.ok, status: finalRes.status, data, rawText: text };
 }
 
 function formatToolResponse(result: ApiResult) {
@@ -67,12 +105,44 @@ function formatToolResponse(result: ApiResult) {
  * Validates that the Bearer token belongs to a real authenticated Twiggy user
  * by verifying against the Commerce API's /profile endpoint.
  */
-async function verifyBearerToken(token: string): Promise<{ valid: boolean; status: number }> {
+async function verifyBearerToken(
+  token: string
+): Promise<{ valid: boolean; status: number; reason?: string }> {
   try {
     const res = await callCommerceApi(token, '/profile');
-    return { valid: res.ok, status: res.status };
-  } catch {
-    return { valid: false, status: 502 };
+    if (res.ok) {
+      return { valid: true, status: 200 };
+    }
+    const rawLower = res.rawText.toLowerCase();
+    const isVercelProtection =
+      rawLower.includes('vercel') &&
+      (rawLower.includes('authentication') || rawLower.includes('_vercel_sso_nonce'));
+
+    if (isVercelProtection) {
+      return {
+        valid: false,
+        status: 502,
+        reason: `Commerce API (${COMMERCE_API_URL}) is blocked by Vercel Deployment Protection. Disable Deployment Protection for Production or use your public Vercel production URL.`,
+      };
+    }
+    if (res.status === 401) {
+      return {
+        valid: false,
+        status: 401,
+        reason: 'Unauthorized: Invalid or expired bearer token.',
+      };
+    }
+    return {
+      valid: false,
+      status: 502,
+      reason: `Commerce API check failed (HTTP ${res.status}) at ${COMMERCE_API_URL}/profile. Verify COMMERCE_API_URL on Render points to https://<your-vercel-app>.vercel.app/api/v1.`,
+    };
+  } catch (err) {
+    return {
+      valid: false,
+      status: 502,
+      reason: `Commerce API unreachable at ${COMMERCE_API_URL}/profile (${err instanceof Error ? err.message : 'network error'}).`,
+    };
   }
 }
 
@@ -292,20 +362,18 @@ app.post('/mcp', async (req: Request, res: Response) => {
   const token = match[1].trim();
   const verification = await verifyBearerToken(token);
   if (!verification.valid) {
-    res
-      .status(verification.status === 502 ? 502 : 401)
-      .set('WWW-Authenticate', 'Bearer error="invalid_token"')
-      .json({
-        jsonrpc: '2.0',
-        error: {
-          code: -32001,
-          message:
-            verification.status === 502
-              ? 'Commerce API unreachable while validating token.'
-              : 'Unauthorized: Invalid or expired bearer token.',
-        },
-        id: null,
-      });
+    const httpStatus = verification.status === 401 ? 401 : 502;
+    if (httpStatus === 401) {
+      res.set('WWW-Authenticate', 'Bearer error="invalid_token"');
+    }
+    res.status(httpStatus).json({
+      jsonrpc: '2.0',
+      error: {
+        code: -32001,
+        message: verification.reason || 'Unauthorized: Invalid or expired bearer token.',
+      },
+      id: null,
+    });
     return;
   }
 

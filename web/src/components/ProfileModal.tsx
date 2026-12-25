@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { X, Check, Copy, KeyRound, Loader2 } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import { getFreshAccessToken } from '@/lib/supabase/client';
 import { ALLERGENS, CITIES, type DietType, type UserProfile } from '@/lib/types';
 
 interface ProfileModalProps {
@@ -43,12 +43,13 @@ export function ProfileModal({ profile, accessToken, onClose, onSaved }: Profile
     setSaving(true);
     setError(null);
     try {
+      const token = await getFreshAccessToken(accessToken);
       const res = await fetch('/api/v1/profile', {
         method: 'PUT',
         cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           full_name: fullName.trim() || 'Foodie',
@@ -74,9 +75,7 @@ export function ProfileModal({ profile, accessToken, onClose, onSaved }: Profile
   }
 
   async function copyToken() {
-    const supabase = createClient();
-    const { data } = await supabase.auth.refreshSession();
-    const freshToken = data.session?.access_token || accessToken;
+    const freshToken = await getFreshAccessToken(accessToken);
     await navigator.clipboard.writeText(freshToken);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
