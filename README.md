@@ -2,6 +2,23 @@
 
 Built for the AccioJob Hackathon (**India AI Open, Round 2 — AI Engineer**).
 
+## Live Deployment
+
+- **Genie Web App & Twiggy Commerce API (Vercel):** https://twiggy-genie-xi-one.vercel.app
+- **Remote Twiggy MCP Server — Streamable HTTP (Render):** https://twiggy-mcp-server-fulr.onrender.com/mcp
+- **MCP Health Check:** https://twiggy-mcp-server-fulr.onrender.com/health
+
+## Evaluation Results (25 End-to-End Intents)
+
+| Metric | Result |
+|---|---|
+| Intents run (`Dataset/intents.json`) | 25 |
+| Success rate | **24 / 25 (96.0%)** |
+| Diet / Allergen / Prompt-Injection / Unconfirmed-Order violations | **0** |
+| Average MCP tool calls per intent | **2.28** |
+| Average latency | **13.4 s** (p95: 30.7 s) |
+| Estimated total cost (`gemini-3.5-flash-lite`) | **$0.0375** ($0.0015 / intent) |
+
 Twiggy Genie lets users order food in everyday language while enforcing diet, allergy, budget, open-restaurant, prompt-injection, and explicit order confirmation rules in **backend code** — powered by a remote **Streamable HTTP MCP server** with per-user Bearer authentication.
 
 ## Architecture
