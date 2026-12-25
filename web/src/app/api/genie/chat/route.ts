@@ -176,7 +176,10 @@ export async function POST(request: NextRequest) {
   }
 
   const profile = await getOrCreateProfile(auth.supabase, auth.user);
-  const modelName = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  const configuredModel = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite')
+    .trim()
+    .replace(/^['"]|['"]$/g, '');
+  let modelName = configuredModel || 'gemini-3.5-flash-lite';
   const ai = new GoogleGenAI({ apiKey });
 
   const encoder = new TextEncoder();
@@ -199,8 +202,11 @@ export async function POST(request: NextRequest) {
       }> = [];
 
       let mcp: Awaited<ReturnType<typeof connectToTwiggyMcp>> | null = null;
+      let stage: 'mcp_connect' | 'gemini_generate' | 'mcp_tool_call' = 'mcp_connect';
+      let lastToolName = '';
 
       try {
+        stage = 'mcp_connect';
         mcp = await connectToTwiggyMcp(auth.accessToken);
         const declarations = buildGeminiDeclarations(mcp.tools);
         const systemInstruction = buildSystemInstruction(profile);
@@ -213,15 +219,41 @@ export async function POST(request: NextRequest) {
         const MAX_TURNS = 8;
 
         for (let step = 0; step < MAX_TURNS; step++) {
-          const responseStream = await ai.models.generateContentStream({
-            model: modelName,
-            contents,
-            config: {
-              systemInstruction,
-              temperature: 0.2,
-              tools: [{ functionDeclarations: declarations }],
-            },
-          });
+          stage = 'gemini_generate';
+          let responseStream;
+          try {
+            responseStream = await ai.models.generateContentStream({
+              model: modelName,
+              contents,
+              config: {
+                systemInstruction,
+                temperature: 0.2,
+                tools: [{ functionDeclarations: declarations }],
+              },
+            });
+          } catch (modelErr) {
+            const mMsg = modelErr instanceof Error ? modelErr.message : String(modelErr);
+            if (
+              modelName !== 'gemini-3.5-flash-lite' &&
+              (mMsg.includes('404') || mMsg.includes('NOT_FOUND') || mMsg.includes('not found'))
+            ) {
+              console.warn(
+                `[Genie] Model "${modelName}" returned 404; retrying with fallback "gemini-3.5-flash-lite".`
+              );
+              modelName = 'gemini-3.5-flash-lite';
+              responseStream = await ai.models.generateContentStream({
+                model: modelName,
+                contents,
+                config: {
+                  systemInstruction,
+                  temperature: 0.2,
+                  tools: [{ functionDeclarations: declarations }],
+                },
+              });
+            } else {
+              throw modelErr;
+            }
+          }
 
           const collectedFunctionCalls: Array<{
             id?: string;
@@ -296,6 +328,8 @@ export async function POST(request: NextRequest) {
           const functionResponseParts: Part[] = [];
 
           for (const fc of collectedFunctionCalls) {
+            stage = 'mcp_tool_call';
+            lastToolName = fc.name;
             totalToolCalls += 1;
             const callId = fc.id || `tool_${Date.now()}_${totalToolCalls}`;
             send({
@@ -370,11 +404,27 @@ export async function POST(request: NextRequest) {
         const message =
           err instanceof Error ? err.message : 'Genie encountered an unexpected error.';
         const configuredUrl = (process.env.MCP_SERVER_URL || 'http://localhost:4000/mcp').trim();
+        console.error('[Genie Chat Error]', {
+          stage,
+          model: modelName,
+          mcpUrl: configuredUrl,
+          lastToolName: lastToolName || null,
+          error: message,
+        });
+
         let friendly = message;
-        if (message.includes('ECONNREFUSED') || message.includes('fetch failed')) {
-          friendly = `Could not connect to the Twiggy MCP Server (${configuredUrl}). Make sure the MCP server is running!`;
-        } else if (message.includes('Not Found') || message.includes('404')) {
-          friendly = `Twiggy MCP Server returned 404 Not Found at ${configuredUrl}. Double-check that MCP_SERVER_URL in Vercel matches your exact live Render URL ending with /mcp.`;
+        if (stage === 'mcp_connect') {
+          if (message.includes('ECONNREFUSED') || message.includes('fetch failed')) {
+            friendly = `Could not connect to the Twiggy MCP Server (${configuredUrl}). Make sure the MCP server is running.`;
+          } else if (message.includes('Not Found') || message.includes('404')) {
+            friendly = `Twiggy MCP Server returned 404 Not Found at ${configuredUrl}. Details: ${message}`;
+          } else {
+            friendly = `MCP connection failed (${configuredUrl}): ${message}`;
+          }
+        } else if (stage === 'gemini_generate') {
+          friendly = `Gemini model error (${modelName}): ${message}`;
+        } else if (stage === 'mcp_tool_call') {
+          friendly = `MCP tool "${lastToolName}" failed: ${message}`;
         }
         send({ type: 'error', error: friendly });
       } finally {

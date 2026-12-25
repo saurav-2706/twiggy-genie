@@ -342,9 +342,14 @@ app.get('/health', (_req: Request, res: Response) => {
 
 // Streamable HTTP MCP endpoint with per-user Bearer token authentication
 app.post('/mcp', async (req: Request, res: Response) => {
+  const rpcMethod =
+    req.body && typeof req.body === 'object' && 'method' in req.body
+      ? String((req.body as { method?: unknown }).method ?? 'unknown')
+      : 'unknown';
   const authHeader = req.headers.authorization || '';
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   if (!match || !match[1]) {
+    console.warn(`[Twiggy MCP] POST /mcp (${rpcMethod}) -> 401 missing bearer token`);
     res
       .status(401)
       .set('WWW-Authenticate', 'Bearer realm="twiggy-mcp"')
@@ -363,6 +368,9 @@ app.post('/mcp', async (req: Request, res: Response) => {
   const verification = await verifyBearerToken(token);
   if (!verification.valid) {
     const httpStatus = verification.status === 401 ? 401 : 502;
+    console.warn(
+      `[Twiggy MCP] POST /mcp (${rpcMethod}) -> ${httpStatus} verify_failed (upstream=${verification.status})`
+    );
     if (httpStatus === 401) {
       res.set('WWW-Authenticate', 'Bearer error="invalid_token"');
     }
@@ -376,6 +384,8 @@ app.post('/mcp', async (req: Request, res: Response) => {
     });
     return;
   }
+
+  console.log(`[Twiggy MCP] POST /mcp (${rpcMethod}) -> authenticated`);
 
   const server = createTwiggyMcpServer(token);
   const transport = new StreamableHTTPServerTransport({
@@ -418,6 +428,17 @@ app.get('/mcp', (_req: Request, res: Response) => {
 
 app.delete('/mcp', (_req: Request, res: Response) => {
   res.status(200).json({ ok: true });
+});
+
+// Safe diagnostic 404 handler (never logs tokens or secrets)
+app.use((req: Request, res: Response) => {
+  console.warn(`[Twiggy MCP] 404 Not Found: ${req.method} ${req.originalUrl}`);
+  res.status(404).json({
+    error: 'Not Found',
+    method: req.method,
+    path: req.originalUrl,
+    hint: 'Use POST /mcp for Streamable HTTP MCP or GET /health for status.',
+  });
 });
 
 app.listen(PORT, '0.0.0.0', () => {
