@@ -18,13 +18,27 @@ export interface McpSession {
 }
 
 /**
+ * Normalizes MCP_SERVER_URL so accidental whitespace, trailing slashes,
+ * or omitting `/mcp` won't cause 404 Not Found errors in deployment.
+ */
+function resolveMcpUrl(): URL {
+  const raw = (process.env.MCP_SERVER_URL || 'http://localhost:4000/mcp')
+    .trim()
+    .replace(/^['"]|['"]$/g, '');
+  const parsed = new URL(raw);
+  const cleanedPath = parsed.pathname.replace(/\/+$/, '');
+  parsed.pathname = cleanedPath === '' ? '/mcp' : cleanedPath;
+  return parsed;
+}
+
+/**
  * Connects to the remote Twiggy MCP Server over Streamable HTTP
  * using the signed-in user's Bearer token.
  */
 export async function connectToTwiggyMcp(accessToken: string): Promise<McpSession> {
-  const mcpUrl = process.env.MCP_SERVER_URL || 'http://localhost:4000/mcp';
+  const mcpUrl = resolveMcpUrl();
 
-  const transport = new StreamableHTTPClientTransport(new URL(mcpUrl), {
+  const transport = new StreamableHTTPClientTransport(mcpUrl, {
     requestInit: {
       headers: {
         Authorization: `Bearer ${accessToken}`,

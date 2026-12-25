@@ -369,10 +369,13 @@ export async function POST(request: NextRequest) {
       } catch (err) {
         const message =
           err instanceof Error ? err.message : 'Genie encountered an unexpected error.';
-        const friendly =
-          message.includes('ECONNREFUSED') || message.includes('fetch failed')
-            ? `Could not connect to the Twiggy MCP Server (${process.env.MCP_SERVER_URL || 'http://localhost:4000/mcp'}). Make sure the MCP server is running!`
-            : message;
+        const configuredUrl = (process.env.MCP_SERVER_URL || 'http://localhost:4000/mcp').trim();
+        let friendly = message;
+        if (message.includes('ECONNREFUSED') || message.includes('fetch failed')) {
+          friendly = `Could not connect to the Twiggy MCP Server (${configuredUrl}). Make sure the MCP server is running!`;
+        } else if (message.includes('Not Found') || message.includes('404')) {
+          friendly = `Twiggy MCP Server returned 404 Not Found at ${configuredUrl}. Double-check that MCP_SERVER_URL in Vercel matches your exact live Render URL ending with /mcp.`;
+        }
         send({ type: 'error', error: friendly });
       } finally {
         if (mcp) await mcp.close();
