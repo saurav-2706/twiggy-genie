@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Next.js
+web/.next/
+web/out/
+
+# Build outputs
+mcp-server/dist/
+eval/results/
+
+# Environment variables (NEVER commit secrets!)
+.env
+.env.local
+.env*.local
+web/.env.local
+mcp-server/.env
+eval/.env
+
+# OS & logs
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*

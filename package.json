@@ -1,0 +1,12 @@
+{
+  "name": "twiggy-genie",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:web": "npm --prefix web run dev",
+    "dev:mcp": "npm --prefix mcp-server run dev",
+    "build:all": "npm --prefix mcp-server run build && npm --prefix web run build",
+    "test:safety": "node eval/test_safety.mjs",
+    "eval": "node eval/run_eval.mjs --limit=25"
+  }
+}
